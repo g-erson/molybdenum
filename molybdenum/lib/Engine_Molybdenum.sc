@@ -39,24 +39,26 @@ Engine_Molybdenum : CroneEngine {
     // ==============================
     SynthDef(\MolybdenumVoice, {
       arg out, gate = 1, freq = 440,
-        // wavetable params
+        // wavetable buffer info
         bufOffset = 0, nFrames = 64,
-        wt_pos = 0.0, wt_spread = 0.0,
-        detune = 0.0,
-        // levels
-        osc_level = 0.8, sub_level = 0.0, noise_level = 0.0,
+        // wavetable envelope (drives position through table)
+        wt_start = 0.0, wt_end = 1.0,
+        wt_attack = 0.5, wt_decay = 0.3, wt_sustain = 0.5, wt_release = 1.0,
+        // mix
+        wt_spread = 0.0, detune = 0.0,
+        osc_level = 0.8, sub_level = 0.0, noise_level = 0.0, drive = 1.0,
         // filter
-        cutoff = 8000, resonance = 0.5, drive = 1.0,
-        key_track = 0.0, filter_env_amt = 0.0, filter_env_attack = 0.01,
+        cutoff = 8000, resonance = 0.5,
+        filter_env_amt = 0.0, key_track = 0.0, filter_env_attack = 0.01,
         // amp envelope
         attack = 0.01, decay = 0.3, sustain = 0.7, release = 0.5,
         // output
         pan = 0.0, amp = 0.5;
 
       var sig, sigA, sigB, sub, noise;
-      var ampEnv, filterEnv;
-      var detuneRatio, bufposA, bufposB;
-      var filtFreq, rq, filtSig;
+      var ampEnv, filterEnv, wtEnv;
+      var detuneRatio, wtPos, bufposA, bufposB;
+      var filtFreq, rq;
       var maxBufpos;
 
       // -- Amp envelope --
@@ -72,13 +74,23 @@ Engine_Molybdenum : CroneEngine {
         gate
       );
 
+      // -- Wavetable position envelope --
+      // ADSR output (0-1) mapped to wt_start..wt_end range
+      wtEnv = EnvGen.kr(
+        Env.adsr(wt_attack, wt_decay, wt_sustain, wt_release),
+        gate
+      );
+      // Map: envelope output (0-1) -> wt_start to wt_end
+      wtPos = wt_start + (wtEnv * (wt_end - wt_start));
+      wtPos = wtPos.clip(0, 1);
+
       // -- Detuned frequency --
       detuneRatio = 2.pow(detune / 12.0);
 
       // -- Wavetable oscillators --
       maxBufpos = (nFrames - 1).max(0);
-      bufposA = (wt_pos - wt_spread).clip(0, 1) * maxBufpos + bufOffset;
-      bufposB = (wt_pos + wt_spread).clip(0, 1) * maxBufpos + bufOffset;
+      bufposA = (wtPos - wt_spread).clip(0, 1) * maxBufpos + bufOffset;
+      bufposB = (wtPos + wt_spread).clip(0, 1) * maxBufpos + bufOffset;
 
       sigA = VOsc.ar(bufposA.clip(bufOffset, bufOffset + maxBufpos), freq * detuneRatio);
       sigB = VOsc.ar(bufposB.clip(bufOffset, bufOffset + maxBufpos), freq / detuneRatio);
@@ -102,6 +114,10 @@ Engine_Molybdenum : CroneEngine {
 
       // -- Output --
       sig = sig * ampEnv * amp;
+
+      // -- Send wt position back for viz polling --
+      SendReply.kr(Impulse.kr(15), '/wt_pos', [wtPos]);
+
       Out.ar(out, sig);
     }).add;
 
@@ -174,11 +190,12 @@ Engine_Molybdenum : CroneEngine {
       postln("Molybdenum: active wavetable = " ++ activeTableIndex);
     });
 
-    // -- noteOn: voiceId, freq, wt_pos, wt_spread, detune,
-    //    osc_level, sub_level, noise_level,
-    //    cutoff, resonance, filter_env_amt, drive, key_track, filter_env_attack,
-    //    attack, decay, sustain, release, pan, amp --
-    this.addCommand("noteOn", "iffffffffffffffffffff", { arg msg;
+    // -- noteOn: voiceId, freq,
+    //    wt_start, wt_end, wt_attack, wt_decay, wt_sustain, wt_release,
+    //    wt_spread, detune, osc_level, sub_level, noise_level, drive,
+    //    cutoff, resonance, filter_env_amt, key_track, filter_env_attack, pan,
+    //    attack, decay, sustain, release, amp --
+    this.addCommand("noteOn", "iffffffffffffffffffffffff", { arg msg;
       var voiceId = msg[1];
       var freq = msg[2];
       var bufOff, nFr;
@@ -200,24 +217,33 @@ Engine_Molybdenum : CroneEngine {
         \freq, freq,
         \bufOffset, bufOff,
         \nFrames, nFr,
-        \wt_pos, msg[3],
-        \wt_spread, msg[4],
-        \detune, msg[5],
-        \osc_level, msg[6],
-        \sub_level, msg[7],
-        \noise_level, msg[8],
-        \cutoff, msg[9],
-        \resonance, msg[10],
-        \filter_env_amt, msg[11],
-        \drive, msg[12],
-        \key_track, msg[13],
-        \filter_env_attack, msg[14],
-        \attack, msg[15],
-        \decay, msg[16],
-        \sustain, msg[17],
-        \release, msg[18],
-        \pan, msg[19],
-        \amp, msg[20],
+        // WT envelope
+        \wt_start, msg[3],
+        \wt_end, msg[4],
+        \wt_attack, msg[5],
+        \wt_decay, msg[6],
+        \wt_sustain, msg[7],
+        \wt_release, msg[8],
+        // Mix
+        \wt_spread, msg[9],
+        \detune, msg[10],
+        \osc_level, msg[11],
+        \sub_level, msg[12],
+        \noise_level, msg[13],
+        \drive, msg[14],
+        // Filter
+        \cutoff, msg[15],
+        \resonance, msg[16],
+        \filter_env_amt, msg[17],
+        \key_track, msg[18],
+        \filter_env_attack, msg[19],
+        \pan, msg[20],
+        // Amp
+        \attack, msg[21],
+        \decay, msg[22],
+        \sustain, msg[23],
+        \release, msg[24],
+        \amp, msg[25],
       ], pg);
 
       voiceGates[voiceId] = 1;
@@ -239,10 +265,10 @@ Engine_Molybdenum : CroneEngine {
       var paramIdx = msg[2];
       var val = msg[3];
       var paramNames = #[
-        \wt_pos, \wt_spread, \detune,
-        \osc_level, \sub_level, \noise_level,
-        \cutoff, \resonance, \filter_env_amt, \drive, \key_track, \filter_env_attack,
-        \attack, \decay, \sustain, \release, \pan, \amp
+        \wt_start, \wt_end, \wt_attack, \wt_decay, \wt_sustain, \wt_release,
+        \wt_spread, \detune, \osc_level, \sub_level, \noise_level, \drive,
+        \cutoff, \resonance, \filter_env_amt, \key_track, \filter_env_attack, \pan,
+        \attack, \decay, \sustain, \release, \amp
       ];
 
       if(voiceSynths[voiceId].notNil, {

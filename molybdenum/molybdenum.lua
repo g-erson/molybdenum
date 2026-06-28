@@ -30,11 +30,12 @@ local wt_mgr
 local grid_ui
 local viz
 
-local current_page = 1      -- 1-3
+local current_page = 1      -- 1-5 (page 1 = viz, pages 2-5 = params)
 local current_param = 1     -- 1-6 (within page)
 local held_note = nil        -- most recently held note (for p-lock editing)
 local midi_device = nil
 local screen_metro = nil
+local wt_pos_current = 0.0  -- live wt_pos from engine (for viz)
 
 -- Wavetable paths
 local BUNDLED_WT_PATH = _path.code .. "molybdenum/data/wt"
@@ -54,35 +55,42 @@ local function trigger_note_on(note, vel)
   local snap = plock_mgr:snapshot(note)
   local freq = midi_to_hz(note)
 
-  -- Scale amp by velocity
-  local vel_amp = snap[18] * (vel / 127)
+  -- Scale amp by velocity (amp is param index 23)
+  local vel_amp = snap[23] * (vel / 127)
 
-  -- Engine noteOn: voice_id(0-based), freq, then 18 params
+  -- Engine noteOn: voice_id(0-based), freq, then 23 params
+  -- Order matches plock.lua PARAMS order:
+  -- wt_start, wt_end, wt_attack, wt_decay, wt_sustain, wt_release,
+  -- wt_spread, detune, osc_level, sub_level, noise_level, drive,
+  -- cutoff, resonance, filter_env_amt, key_track, filter_env_attack, pan,
+  -- attack, decay, sustain, release, amp
   engine.noteOn(
     voice_id - 1,  -- 0-based for SC
     freq,
-    snap[1],   -- wt_pos
-    snap[6],   -- wt_spread
-    snap[2],   -- detune
-    snap[5],   -- osc_level
-    snap[3],   -- sub_level
-    snap[4],   -- noise_level
-    snap[7],   -- cutoff
-    snap[8],   -- resonance
-    snap[9],   -- filter_env_amt
-    snap[10],  -- drive
-    snap[11],  -- key_track
-    snap[12],  -- filter_env_attack
-    snap[13],  -- attack
-    snap[14],  -- decay
-    snap[15],  -- sustain
-    snap[16],  -- release
-    snap[17],  -- pan
+    snap[1],   -- wt_start
+    snap[2],   -- wt_end
+    snap[3],   -- wt_attack
+    snap[4],   -- wt_decay
+    snap[5],   -- wt_sustain
+    snap[6],   -- wt_release
+    snap[7],   -- wt_spread
+    snap[8],   -- detune
+    snap[9],   -- osc_level
+    snap[10],  -- sub_level
+    snap[11],  -- noise_level
+    snap[12],  -- drive
+    snap[13],  -- cutoff
+    snap[14],  -- resonance
+    snap[15],  -- filter_env_amt
+    snap[16],  -- key_track
+    snap[17],  -- filter_env_attack
+    snap[18],  -- pan
+    snap[19],  -- attack
+    snap[20],  -- decay
+    snap[21],  -- sustain
+    snap[22],  -- release
     vel_amp    -- amp (velocity-scaled)
   )
-
-  -- Update viz position to this note's wt_pos
-  viz:set_pos(snap[1])
 
   -- Track held note for p-lock editing
   held_note = note
@@ -96,13 +104,6 @@ local function trigger_note_off(note)
 
   -- Update held_note to next most recent, or nil
   held_note = voice_mgr:last_held_note()
-
-  -- Update viz to last held note's wt_pos, or global default
-  if held_note then
-    viz:set_pos(plock_mgr:get_value(held_note, "wt_pos"))
-  else
-    viz:set_pos(plock_mgr:get_default("wt_pos"))
-  end
 end
 
 -- ==============================
@@ -148,6 +149,15 @@ function init()
   screen_metro = metro.init(function() redraw() end, 1/15)
   screen_metro:start()
 
+  -- OSC listener for wavetable position from engine
+  osc.event = function(path, args, from)
+    if path == "/wt_pos" then
+      -- args[1] = node_id, args[2] = reply_id, args[3] = wt_pos value
+      wt_pos_current = args[3] or 0
+      viz:set_pos(wt_pos_current)
+    end
+  end
+
   print("molybdenum ready")
 end
 
@@ -173,7 +183,7 @@ function load_wavetables()
     wt_mgr:select(1)
     local vd = wt_mgr:get_active_viz()
     viz:set_data(vd, wt_mgr:get_active_frame_count())
-    viz:set_pos(plock_mgr:get_default("wt_pos"))
+    viz:set_pos(plock_mgr:get_default("wt_start"))
   end
 end
 
@@ -294,17 +304,29 @@ end
 -- Encoders
 -- ==============================
 
+local NUM_PAGES = 5  -- page 1 = viz, pages 2-5 = params
+
 function enc(n, d)
   if n == 1 then
-    -- Page select
-    current_page = util.clamp(current_page + (d > 0 and 1 or -1), 1, Plock.NUM_PAGES)
+    -- Page select (1-5)
+    current_page = util.clamp(current_page + (d > 0 and 1 or -1), 1, NUM_PAGES)
     current_param = 1 -- reset cursor on page change
   elseif n == 2 then
-    -- Param cursor
-    current_param = util.clamp(current_param + (d > 0 and 1 or -1), 1, Plock.PARAMS_PER_PAGE)
+    -- Param cursor (only on param pages 2-5)
+    if current_page >= 2 then
+      local max_params = Plock.PARAMS_PER_PAGE
+      -- Page 5 (amp) only has 5 params
+      local param_page = current_page - 1
+      local page_start = (param_page - 1) * Plock.PARAMS_PER_PAGE
+      local page_count = math.min(Plock.PARAMS_PER_PAGE, Plock.NUM_PARAMS - page_start)
+      current_param = util.clamp(current_param + (d > 0 and 1 or -1), 1, page_count)
+    end
   elseif n == 3 then
-    -- Adjust value
-    local param_name = plock_mgr:param_name(current_page, current_param)
+    -- Adjust value (only on param pages 2-5)
+    if current_page < 2 then return end
+
+    local param_page = current_page - 1 -- map page 2-5 -> plock page 1-4
+    local param_name = plock_mgr:param_name(param_page, current_param)
     if not param_name then return end
 
     if held_note then
@@ -316,24 +338,14 @@ function enc(n, d)
       -- Update sounding voice in real time
       local voice_id = voice_mgr:get_voice_for_note(held_note)
       if voice_id then
-        local param_idx = plock_mgr:param_index(current_page, current_param)
+        local param_idx = plock_mgr:param_index(param_page, current_param)
         engine.setParam(voice_id - 1, param_idx - 1, new_val)
-      end
-
-      -- Update viz if wt_pos changed
-      if param_name == "wt_pos" then
-        viz:set_pos(new_val)
       end
     else
       -- Adjust global default
       local current_val = plock_mgr:get_default(param_name)
       local new_val = plock_mgr:delta_value(param_name, current_val, d)
       plock_mgr:set_default(param_name, new_val)
-
-      -- Update viz if wt_pos changed
-      if param_name == "wt_pos" then
-        viz:set_pos(new_val)
-      end
     end
   end
 end
@@ -359,67 +371,132 @@ end
 function redraw()
   screen.clear()
 
-  -- Draw wavetable visualization (top ~48px)
-  viz:draw()
-
-  -- Draw parameter strip (bottom ~16px)
-  draw_param_strip()
+  if current_page == 1 then
+    -- Page 1: full-screen wavetable visualization
+    draw_viz_page()
+  else
+    -- Pages 2-5: parameter table
+    draw_param_page(current_page - 1) -- plock page 1-4
+  end
 
   screen.update()
 end
 
-function draw_param_strip()
-  local y_base = 53
-  local param_name = plock_mgr:param_name(current_page, current_param)
-  if not param_name then return end
+--- Page 1: wavetable visualization (full screen)
+function draw_viz_page()
+  viz:draw()
+  -- Small page indicator in bottom-right
+  screen.level(3)
+  screen.move(116, 62)
+  screen.text("1/5")
+end
 
-  -- Get current value
-  local value
-  local is_locked = false
-  if held_note then
-    value = plock_mgr:get_value(held_note, param_name)
-    is_locked = plock_mgr:has_lock(held_note, param_name)
-  else
-    value = plock_mgr:get_default(param_name)
-  end
+--- Pages 2-5: parameter table with cells (3 cols x 2 rows)
+-- Each cell shows param name + value. Selected cell has bold border.
+function draw_param_page(param_page)
+  -- Page title
+  local page_titles = { "WT ENV", "MIX", "FILTER", "AMP" }
+  screen.level(6)
+  screen.move(1, 7)
+  screen.text(page_titles[param_page] or "")
 
   -- Page indicator
   screen.level(3)
-  screen.move(1, y_base)
-  screen.text(current_page .. "/" .. Plock.NUM_PAGES)
+  screen.move(110, 7)
+  screen.text((current_page) .. "/5")
 
-  -- Param name
-  screen.level(12)
-  screen.move(18, y_base)
-  -- Truncate long names
-  local display_name = param_name
-  if #display_name > 12 then
-    display_name = display_name:sub(1, 12)
+  -- Table layout: 3 columns x 2 rows of cells
+  -- 6 params per page displayed in grid
+  local cols = 3
+  local rows = 2
+  local margin_x = 1
+  local margin_y = 10
+  local cell_w = 42   -- cell width
+  local cell_h = 26   -- cell height
+  local gap_x = 1     -- gap between cells
+  local gap_y = 1
+
+  for i = 1, Plock.PARAMS_PER_PAGE do
+    local col = ((i - 1) % cols)      -- 0-based column
+    local row = math.floor((i - 1) / cols) -- 0-based row
+
+    local x = margin_x + col * (cell_w + gap_x)
+    local y = margin_y + row * (cell_h + gap_y)
+
+    local param_name = plock_mgr:param_name(param_page, i)
+    if not param_name then break end
+
+    -- Get value
+    local value
+    local is_locked = false
+    if held_note then
+      value = plock_mgr:get_value(held_note, param_name)
+      is_locked = plock_mgr:has_lock(held_note, param_name)
+    else
+      value = plock_mgr:get_default(param_name)
+    end
+
+    -- Draw cell
+    local is_selected = (i == current_param)
+    draw_param_cell(x, y, cell_w, cell_h, param_name, value, is_locked, is_selected)
   end
+end
+
+--- Draw a single parameter cell
+function draw_param_cell(x, y, w, h, param_name, value, is_locked, is_selected)
+  -- Border
+  if is_selected then
+    -- Bold border (draw twice: outer + inner for thickness)
+    screen.level(15)
+    screen.line_width(2)
+    screen.rect(x, y, w, h)
+    screen.stroke()
+    screen.line_width(1)
+  else
+    -- Thin border
+    screen.level(3)
+    screen.rect(x, y, w, h)
+    screen.stroke()
+  end
+
+  -- Param name (top of cell, truncated)
+  local display_name = param_name
+  -- Short aliases for long names
+  local aliases = {
+    filter_env_amt = "flt env",
+    filter_env_attack = "flt atk",
+    noise_level = "noise",
+    sub_level = "sub",
+    osc_level = "osc lvl",
+    wt_spread = "spread",
+    wt_start = "start",
+    wt_end = "end",
+    wt_attack = "wt atk",
+    wt_decay = "wt dec",
+    wt_sustain = "wt sus",
+    wt_release = "wt rel",
+    key_track = "key trk",
+    resonance = "reso",
+  }
+  display_name = aliases[param_name] or display_name
+  if #display_name > 7 then
+    display_name = display_name:sub(1, 7)
+  end
+
+  screen.level(is_selected and 15 or 6)
+  screen.move(x + 2, y + 9)
   screen.text(display_name)
 
-  -- Value
-  screen.level(15)
-  screen.move(90, y_base)
-  screen.text(plock_mgr:format_value(param_name, value))
+  -- Value (bottom of cell)
+  local formatted = plock_mgr:format_value(param_name, value)
+  screen.level(is_selected and 15 or 12)
+  screen.move(x + 2, y + 21)
+  screen.text(formatted)
 
-  -- Lock indicator
+  -- Lock indicator (small dot in top-right corner)
   if is_locked then
     screen.level(15)
-    screen.move(120, y_base)
-    screen.text("L")
-  end
-
-  -- Param cursor dots (show position in page)
-  screen.level(2)
-  for i = 1, Plock.PARAMS_PER_PAGE do
-    local dx = 18 + (i - 1) * 5
-    if i == current_param then
-      screen.level(15)
-    else
-      screen.level(2)
-    end
-    screen.rect(dx, y_base + 3, 2, 2)
+    screen.rect(x + w - 5, y + 2, 3, 3)
     screen.fill()
   end
 end

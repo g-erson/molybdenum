@@ -7,33 +7,40 @@ Plock.__index = Plock
 
 -- Parameter definitions: name, min, max, default, unit, type
 -- type: "lin" or "exp"
+-- Layout: 4 pages of 6 params (page 1 = viz, so param pages are 1-4)
 Plock.PARAMS = {
-  -- Page 1: Oscillator
-  { name = "wt_pos",       min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
-  { name = "detune",       min = -1.0,  max = 1.0,   default = 0.0,   unit = "st", type = "lin" },
-  { name = "sub_level",    min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
-  { name = "noise_level",  min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
-  { name = "osc_level",    min = 0.0,   max = 1.0,   default = 0.8,   unit = "",   type = "lin" },
-  { name = "wt_spread",    min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
-  -- Page 2: Filter
+  -- Page 1: WT Envelope (drives wavetable position over time)
+  { name = "wt_start",    min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
+  { name = "wt_end",      min = 0.0,   max = 1.0,   default = 1.0,   unit = "",   type = "lin" },
+  { name = "wt_attack",   min = 0.001, max = 10.0,  default = 0.5,   unit = "s",  type = "exp" },
+  { name = "wt_decay",    min = 0.001, max = 10.0,  default = 0.3,   unit = "s",  type = "exp" },
+  { name = "wt_sustain",  min = 0.0,   max = 1.0,   default = 0.5,   unit = "",   type = "lin" },
+  { name = "wt_release",  min = 0.001, max = 10.0,  default = 1.0,   unit = "s",  type = "exp" },
+  -- Page 2: Mix
+  { name = "wt_spread",   min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
+  { name = "detune",      min = -1.0,  max = 1.0,   default = 0.0,   unit = "st", type = "lin" },
+  { name = "osc_level",   min = 0.0,   max = 1.0,   default = 0.8,   unit = "",   type = "lin" },
+  { name = "sub_level",   min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
+  { name = "noise_level", min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
+  { name = "drive",       min = 1.0,   max = 10.0,  default = 1.0,   unit = "",   type = "exp" },
+  -- Page 3: Filter
   { name = "cutoff",           min = 20,    max = 20000, default = 8000,  unit = "Hz", type = "exp" },
   { name = "resonance",        min = 0.0,   max = 4.0,   default = 0.5,   unit = "",   type = "lin" },
   { name = "filter_env_amt",   min = -1.0,  max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
-  { name = "drive",            min = 1.0,   max = 10.0,  default = 1.0,   unit = "",   type = "exp" },
   { name = "key_track",        min = 0.0,   max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
   { name = "filter_env_attack",min = 0.001, max = 5.0,   default = 0.01,  unit = "s",  type = "exp" },
-  -- Page 3: Amp/Mod
+  { name = "pan",              min = -1.0,  max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
+  -- Page 4: Amp
   { name = "attack",       min = 0.001, max = 5.0,   default = 0.01,  unit = "s",  type = "exp" },
   { name = "decay",        min = 0.001, max = 5.0,   default = 0.3,   unit = "s",  type = "exp" },
   { name = "sustain",      min = 0.0,   max = 1.0,   default = 0.7,   unit = "",   type = "lin" },
   { name = "release",      min = 0.001, max = 10.0,  default = 0.5,   unit = "s",  type = "exp" },
-  { name = "pan",          min = -1.0,  max = 1.0,   default = 0.0,   unit = "",   type = "lin" },
   { name = "amp",          min = 0.0,   max = 1.0,   default = 0.5,   unit = "",   type = "lin" },
 }
 
 Plock.NUM_PARAMS = #Plock.PARAMS
 Plock.PARAMS_PER_PAGE = 6
-Plock.NUM_PAGES = 3
+Plock.NUM_PAGES = 4
 
 function Plock.new()
   local self = setmetatable({}, Plock)
@@ -52,14 +59,16 @@ function Plock:get_param_def(index)
   return Plock.PARAMS[index]
 end
 
---- Get param index from page (1-3) and position (1-6).
+--- Get param index from page (1-4) and position (1-6).
 function Plock:param_index(page, pos)
   return (page - 1) * Plock.PARAMS_PER_PAGE + pos
 end
 
 --- Get param name from page and position.
+-- Returns nil if index exceeds total params (e.g., page 4 slot 6).
 function Plock:param_name(page, pos)
   local idx = self:param_index(page, pos)
+  if idx > Plock.NUM_PARAMS then return nil end
   return Plock.PARAMS[idx] and Plock.PARAMS[idx].name or nil
 end
 
