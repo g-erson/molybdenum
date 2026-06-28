@@ -149,14 +149,14 @@ function init()
   screen_metro = metro.init(function() redraw() end, 1/15)
   screen_metro:start()
 
-  -- OSC listener for wavetable position from engine
-  osc.event = function(path, args, from)
-    if path == "/wt_pos" then
-      -- args[1] = node_id, args[2] = reply_id, args[3] = wt_pos value
-      wt_pos_current = args[3] or 0
-      viz:set_pos(wt_pos_current)
-    end
+  -- Poll for wavetable position from engine (for viz)
+  local wt_pos_poll = poll.set("wt_pos")
+  wt_pos_poll.time = 1/15
+  wt_pos_poll.callback = function(val)
+    wt_pos_current = val
+    viz:set_pos(val)
   end
+  wt_pos_poll:start()
 
   print("molybdenum ready")
 end

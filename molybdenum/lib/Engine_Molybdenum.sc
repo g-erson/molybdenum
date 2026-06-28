@@ -19,6 +19,10 @@ Engine_Molybdenum : CroneEngine {
   var activeTableIndex;
   var bufCounter;      // next available buffer slot
 
+  // wt position bus (for viz polling)
+  var wtPosBus;        // control bus, written by most recent voice
+  var lastNoteVoice;   // track which voice was triggered last
+
   *new { arg context, doneCallback;
     ^super.new(context, doneCallback);
   }
@@ -33,12 +37,17 @@ Engine_Molybdenum : CroneEngine {
     nTablesLoaded = 0;
     activeTableIndex = 0;
     bufCounter = 0;
+    lastNoteVoice = 0;
+
+    // Control bus for wt position feedback to lua
+    wtPosBus = Bus.control(context.server, 1);
+    wtPosBus.set(0);
 
     // ==============================
     // SynthDef: MolybdenumVoice
     // ==============================
     SynthDef(\MolybdenumVoice, {
-      arg out, gate = 1, freq = 440,
+      arg out, wtPosBusNum = -1, gate = 1, freq = 440,
         // wavetable buffer info
         bufOffset = 0, nFrames = 64,
         // wavetable envelope (drives position through table)
@@ -115,13 +124,16 @@ Engine_Molybdenum : CroneEngine {
       // -- Output --
       sig = sig * ampEnv * amp;
 
-      // -- Send wt position back for viz polling --
-      SendReply.kr(Impulse.kr(15), '/wt_pos', [wtPos]);
+      // -- Write wt position to control bus for polling --
+      Out.kr(wtPosBusNum, wtPos);
 
       Out.ar(out, sig);
     }).add;
 
     context.server.sync;
+
+    // Register poll for wt position (lua reads this for viz)
+    context.registerPoll("wt_pos", { wtPosBus.getSynchronous });
 
     postln("Molybdenum: engine ready, waiting for wavetable load");
 
@@ -213,6 +225,7 @@ Engine_Molybdenum : CroneEngine {
 
       voiceSynths[voiceId] = Synth(\MolybdenumVoice, [
         \out, context.out_b,
+        \wtPosBusNum, wtPosBus.index,
         \gate, 1,
         \freq, freq,
         \bufOffset, bufOff,
@@ -284,5 +297,6 @@ Engine_Molybdenum : CroneEngine {
     wtBuffers.do({ arg buf;
       if(buf.notNil, { buf.free });
     });
+    wtPosBus.free;
   }
 }

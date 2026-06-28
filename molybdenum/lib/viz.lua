@@ -58,31 +58,50 @@ function Viz:draw()
   local slice_indices = self:_compute_slice_indices()
 
   -- Current position frame index (0-based)
-  local current_frame = math.floor(self.wt_pos * (self.n_frames - 1) + 0.5)
+  local current_frame = self.wt_pos * (self.n_frames - 1)
   current_frame = util.clamp(current_frame, 0, self.n_frames - 1)
 
-  -- Draw back-to-front (last in list = nearest/front)
+  -- Find which slice index is closest to the current position
+  local closest_slice = 1
+  local closest_dist = math.huge
   for s = 1, #slice_indices do
-    local frame_idx = slice_indices[s]
-    local frame_data = self.viz_data[frame_idx + 1] -- 1-based lua index
+    local dist = math.abs(slice_indices[s] - current_frame)
+    if dist < closest_dist then
+      closest_dist = dist
+      closest_slice = s
+    end
+  end
 
+  -- Draw back-to-front (first in list = farthest back)
+  -- Draw all non-highlighted slices first, then draw highlighted on top
+  for s = 1, #slice_indices do
+    if s ~= closest_slice then
+      local frame_idx = slice_indices[s]
+      local frame_data = self.viz_data[frame_idx + 1]
+
+      if frame_data then
+        local depth = s - 1
+        local x_offset = depth * DEPTH_X
+        local y_offset = depth * DEPTH_Y
+
+        local dist = math.abs(frame_idx - current_frame) / math.max(self.n_frames, 1)
+        local brightness = math.floor(util.clamp(8 - dist * 10, 2, 8))
+
+        self:_draw_slice(frame_data, x_offset, y_offset, brightness, false)
+      end
+    end
+  end
+
+  -- Draw highlighted slice last (always on top)
+  do
+    local s = closest_slice
+    local frame_idx = slice_indices[s]
+    local frame_data = self.viz_data[frame_idx + 1]
     if frame_data then
-      -- Depth: slice 1 = farthest back (top-left), slice N = nearest front (bottom-right)
       local depth = s - 1
       local x_offset = depth * DEPTH_X
       local y_offset = depth * DEPTH_Y
-
-      -- Brightness based on distance from current position
-      local is_current = (frame_idx == current_frame)
-      local brightness
-      if is_current then
-        brightness = 15
-      else
-        local dist = math.abs(frame_idx - current_frame) / math.max(self.n_frames, 1)
-        brightness = math.floor(util.clamp(8 - dist * 10, 2, 8))
-      end
-
-      self:_draw_slice(frame_data, x_offset, y_offset, brightness, is_current)
+      self:_draw_slice(frame_data, x_offset, y_offset, 15, true)
     end
   end
 end
